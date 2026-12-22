@@ -3,7 +3,13 @@
 仿 [NodeAILive 的貼文](https://x.com/NodeAILive/status/2132755094764667191)：咬住指尖、手抽出來、手套垂掛後落桌。
 原作是 UE5，手套細節未公開；這裡是自己的作法，部分參考作者公開的[襪子版說明](https://x.com/NodeAILive/status/2133479837960655262)。
 
-直接用瀏覽器開 `dist/index.html`。拖手套可以拉布，拖空白處轉視角。
+**線上玩：[角色版](https://ammosu.github.io/mitten-cloth/)**（約 15 MB）｜[夾子版](https://ammosu.github.io/mitten-cloth/clip.html)
+
+[![Opus 5.5 與 5.6 對照](media/preview.jpg)](media/opus-5.6_vs_5.5_4x5.mp4)
+
+程式由 Claude Code 撰寫：Opus 5.5 做出第一版（標籤 `opus-5.5`），Opus 5.6 接著改（`opus-5.6`、`opus-5.6-r2`），不是兩個模型各自從零做。
+
+本機：`npm install && npm run build`，再開 `dist/character.html` 或 `dist/index.html`。拖手套可以拉布，拖空白處轉視角。
 
 ## 作法
 - `src/hand.js`：手的 SDF。畫面上的手由同一個函式取等值面，碰撞與畫面一致。
