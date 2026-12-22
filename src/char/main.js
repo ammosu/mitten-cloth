@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { Character, TABLE, T } from './character.js'
 import { Sim } from './cloth.js'
 import { gloveView } from './glove-view.js'
+import { winter } from './scene.js'
 
 /** 手套自己互穿：布料邊穿過別處三角形的次數（計算網格，忽略相鄰） */
 function selfCross(sim) {
@@ -26,20 +27,13 @@ renderer.setPixelRatio(manual ? 1 : Math.min(devicePixelRatio, 2)); renderer.sha
 document.body.prepend(renderer.domElement)
 const scene = new THREE.Scene()
 const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; scene.environmentIntensity = .2
-{ // 柔焦的室內背景
-  const c = document.createElement('canvas'); c.width = 512; c.height = 288; const g = c.getContext('2d'), l = g.createLinearGradient(0, 0, 0, 288)
-  l.addColorStop(0, '#b9c4cb'); l.addColorStop(1, '#d9d8d2'); g.fillStyle = l; g.fillRect(0, 0, 512, 288); g.filter = 'blur(16px)'
-  g.fillStyle = '#eef2f1'; g.fillRect(300, 20, 150, 150); g.fillStyle = '#9fb0b8'; g.fillRect(366, 10, 12, 170); g.fillStyle = '#8fa0a8'; g.fillRect(20, 60, 90, 260); g.fillStyle = '#c8b79f'; g.fillRect(130, 170, 90, 120)
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scene.background = t
-}
+scene.background = new THREE.Color('#d8ccc0')
+const room = winter(scene)
 const cam = new THREE.PerspectiveCamera(22, 1, .05, 20), ctl = new OrbitControls(cam, renderer.domElement)
 ctl.enableDamping = true; ctl.minDistance = .5; ctl.maxDistance = 3; ctl.maxPolarAngle = 1.7
 const sun = new THREE.DirectionalLight('#fff3e6', 2.7); sun.position.set(-.9, 2.5, 1.9); sun.target.position.set(0, 1.15, .1); sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .004; sun.shadow.radius = 4
 Object.assign(sun.shadow.camera, { left: -.6, right: .6, top: .6, bottom: -.6, near: .3, far: 4 }); scene.add(sun, sun.target, new THREE.HemisphereLight('#e9f1ff', '#c4a88c', .75))
-const table = new THREE.Mesh(new THREE.BoxGeometry(2.4, .03, .5), new THREE.MeshStandardMaterial({ color: '#c79b6e', roughness: .6 }))
-table.position.set(0, TABLE.y / 100 - .015, TABLE.z / 100 + .25); table.receiveShadow = table.castShadow = true; scene.add(table)
-
 const ch = await Character.load(window.VRM_URL)
 scene.add(ch.vrm.scene)
 const sim = new Sim(ch), view = gloveView(sim); scene.add(view.root)
@@ -51,7 +45,7 @@ function camera() {
   const a = KEYS[i], b = KEYS[i + 1], u = THREE.MathUtils.smootherstep(t, a[0], b[0]), L = k => a[k] + (b[k] - a[k]) * u
   cam.position.set(L(1), L(2), L(3) + .1); ctl.target.set(L(4), L(5), .06); cam.lookAt(ctl.target)
 }
-const draw = () => { auto ? camera() : ctl.update(); view.sync(); renderer.render(scene, cam) }
+const draw = () => { auto ? camera() : ctl.update(); view.sync(); room.tick(sim.t); renderer.render(scene, cam) }
 
 const ray = new THREE.Raycaster(), mp = new THREE.Vector2(), plane = new THREE.Plane(), hit = new THREE.Vector3(), A = new THREE.Vector3()
 const aim = e => { mp.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(mp, cam) }

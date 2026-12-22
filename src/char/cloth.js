@@ -125,6 +125,7 @@ export class Sim {
   step() {
     const { x, p, v, n, nCloth, cA, cB, cL, cS, cC, rad, opt } = this
     const o = new Float64Array(7), col = this.col, half = opt.thickness / 2, G = 981 * DT * DT
+    const give = 1 + (this.giveMax ?? 14) * ss(T.pull, T.pull + .3, this.t) * (1 - ss(T.pop - .05, T.pop + .32, this.t))   // 用力時毛線被撐鬆，鬆脫就縮回
     // 戴著時由手撐住形狀，挺度設上限；離手後 0.35 秒內回到設定值
     this.clearFor = this.handClear ? (this.clearFor ?? 0) + 1 : 0
     const worn = Math.min(opt.shape, this.wornMax ?? .02), stiff = worn + (opt.shape - worn) * Math.min(1, this.clearFor / 21)
@@ -147,7 +148,7 @@ export class Sim {
         const a = cA[i] * 3, b = cB[i] * 3
         const dx = x[a] - x[b], dy = x[a + 1] - x[b + 1], dz = x[a + 2] - x[b + 2]
         const l = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-9, e = l - cL[i]
-        const f = -e / (2 + (e > 0 ? (l > 1.45 * cL[i] ? 0 : cS[i]) : cC[i])) / l
+        const f = -e / (2 + (e > 0 ? (l > 1.45 * cL[i] ? 0 : cS[i] * give) : cC[i])) / l
         x[a] += dx * f; x[a + 1] += dy * f; x[a + 2] += dz * f
         x[b] -= dx * f; x[b + 1] -= dy * f; x[b + 2] -= dz * f
       }

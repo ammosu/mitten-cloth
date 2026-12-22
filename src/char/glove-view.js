@@ -103,8 +103,8 @@ function toonize(m, knitLines) {
   return m
 }
 const outlineMat = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { uW: { value: .08 } },
-  vertexShader: 'uniform float uW;void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*uW,1.); }',
-  fragmentShader: 'void main(){ gl_FragColor=vec4(.20,.075,.09,1.); }' })
+  vertexShader: 'attribute vec3 aRest;varying float vX;uniform float uW;void main(){ vX=aRest.x; gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*uW,1.); }',
+  fragmentShader: 'varying float vX;void main(){ if(vX<-3.5) discard; gl_FragColor=vec4(.20,.075,.09,1.); }' })
 const mitten = new THREE.Mesh(gAll, TOON ? toonize(new THREE.MeshToonMaterial(), true) : wool(0)); mitten.castShadow = mitten.receiveShadow = true; scene.add(mitten)
 const fur = []
 const line = new THREE.Mesh(gOut, outlineMat); line.frustumCulled = false; line.visible = TOON; scene.add(line)
@@ -143,9 +143,9 @@ const poms = sim.pom.map(r => {
     const bake = () => {
       const F = ch.leftFrame(), h = n => ch.vrm.humanoid.getNormalizedBoneNode('left' + n).getWorldPosition(new THREE.Vector3()).multiplyScalar(100)
       const wrist = h('Hand'), dir = h('LowerArm').sub(wrist).normalize(), inv = F.clone().invert(); e.copy(dir).add(wrist).applyMatrix4(inv).normalize()
-      const P = v.clone().setFromMatrixPosition(F).add(dir.clone().multiplyScalar(5)); if (P.distanceTo(last) < .02) return; last.copy(P)
+      const P = v.clone().setFromMatrixPosition(F).add(dir.clone().multiplyScalar(5)); P.y += ch.curl; if (P.distanceTo(last) < .02) return; last.copy(P); const cu = ch.curl * Math.PI / 180
       qb.setFromUnitVectors(X, e)
-      for (let i = 0; i < sim.nCloth; i++) { v.fromArray(sim.rest, i * 3).applyQuaternion(qq.copy(q0).slerp(qb, 1 - THREE.MathUtils.smoothstep(sim.rest[i * 3], -3, .8))).applyMatrix4(F); src[i * 3] = v.x; src[i * 3 + 1] = Math.max(v.y, 99 + .45 + sim.fat[i]); src[i * 3 + 2] = v.z }
+      for (let i = 0; i < sim.nCloth; i++) { v.fromArray(sim.rest, i * 3); { const u = cu * THREE.MathUtils.smoothstep(v.x, 5, 11.5) * (1 - THREE.MathUtils.smoothstep(v.y, 4, 5.5)), dx = v.x - 6.5, c = Math.cos(u), q = Math.sin(u), z = v.z; if (dx > -1.5) { v.x = 6.5 + dx * c + z * q; v.z = z * c - dx * q } } v.applyQuaternion(qq.copy(q0).slerp(qb, 1 - THREE.MathUtils.smoothstep(sim.rest[i * 3], -3, .8))).applyMatrix4(F); src[i * 3] = v.x; src[i * 3 + 1] = Math.max(v.y, 99 + .45 + sim.fat[i]); src[i * 3 + 2] = v.z }
       applyLevel(L1, src, a1); applyLevel(L2, a1, lm); vertexNormals(lm, L2.tris, lr)
       const H = sim.opt.thickness / 2
       for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) { const k = i * 3 + a, n = -lr[k]; lp[k] = lm[k] + n * (H + disp[i]); lp[k + N * 3] = lm[k] - n * H; ln[k] = n; ln[k + N * 3] = -n }
@@ -155,11 +155,12 @@ const poms = sim.pom.map(r => {
     }
     return { bake }
   })()
-  const guards = ch.hairGuards(3), guardZ = [1.5, 6, 10.5].map(c => { const l = []; for (let i = 0; i < sim.nCloth; i += 7) if (Math.abs(sim.rest[i * 3] - c) < 2.2) l.push(i); return l })
+  const guards = ch.hairGuards(5), guardZ = [-2.5, 1.5, 6, 10.5].map(c => { const l = []; for (let i = 0; i < sim.nCloth; i += 7) if (Math.abs(sim.rest[i * 3] - c) < 2.2) l.push(i); return l }); { const l = []; for (let i = 0; i < sim.nCloth; i += 3) if (sim.rest[i * 3 + 1] > 5) l.push(i); guardZ.push(l); guards[4].shape.radius = .032 }   // 最後一顆給拇指套
+
+  ch.placeGuards = () => guards.forEach((g, k) => { A.set(0, 0, 0); for (const i of guardZ[k]) A.add(C.fromArray(sim.x, i * 3)); g.position.copy(A).multiplyScalar(.01 / guardZ[k].length) })
 
   function sync() {
     if (left) left.bake()
-    guards.forEach((g, k) => { A.set(0, 0, 0); for (const i of guardZ[k]) A.add(C.fromArray(sim.x, i * 3)); g.position.copy(A).multiplyScalar(.01 / guardZ[k].length); g.updateMatrixWorld() })
     const x = sim.x, H = sim.opt.thickness / 2
     applyLevel(L1, x, a1); applyLevel(L2, a1, mid); vertexNormals(mid, L2.tris, nor)
     for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) {

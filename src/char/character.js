@@ -16,7 +16,8 @@ export class Character {
     const l = new GLTFLoader(); l.register(p => new VRMLoaderPlugin(p))
     const c = new Character(); c.vrm = (await l.loadAsync(url)).userData.vrm; c.#init(); return c
   }
-  tuck = { to: 30, a: -.8, b: 0 }                // 抽手時拇指收攏的角度與時機（相對鬆脫）
+  curl = 0; curlV = 0
+  tuck = { to: 15, a: -.1, b: .3 }                // 抽手時拇指收攏的角度與時機（相對鬆脫）
   set = { x: -9.5, y: 15, z: 25.5 }            // 放桌時捏合點的位置
   #init() {
     const { vrm } = this
@@ -154,7 +155,7 @@ export class Character {
     // 右手：抬手 → 咬住 → 沿手指反方向抽出 → 從側面靠近 → 捏住 → 放到桌上 → 收回
     const W1 = this.W1 ?? this.mBite.clone().addScaledVector(this.f, -15)
     const W0 = V(-15, 117, 20), W2 = W1.clone().add(V(-12, -18, 7)), WH = V(-25, 121, 21), W3 = V(-25, TABLE.y + 3.5, 23)
-    const up = ss(0, T.bite - .08, t), pull = .15 * ss(T.pull, T.pop - .1, t) + .85 * ss(T.pop - .08, T.out - .02, t), aw = ss(T.out - .15, T.hover, t), rc = ss(T.hover - .15, T.reached, t), bk = ss(T.rel + .45, T.back, t)
+    const up = ss(0, T.bite - .08, t), pull = .19 * ss(T.pull, T.pop - .1, t) + .81 * ss(T.pop - .08, T.out - .02, t), aw = ss(T.out - .15, T.hover, t), rc = ss(T.hover - .15, T.reached, t), bk = ss(T.rel + .45, T.back, t)
     const c1 = ss(T.carry, T.carry + 1, t), c2 = ss(T.carry + .75, T.laid, t), rt = ss(T.rel + .12, T.rel + .75, t)
     const strain = ss(T.pull, T.pull + .35, t) * (1 - ss(T.pop - .05, T.pop + .12, t)), wig = Math.sin((t - T.pull) * 24) * .35 * strain   // 使力時手微微發抖
     const fr = ss(T.pop + .25, T.out - .05, t)     // 手指一離開手套，手腕就順著前臂轉正
@@ -165,7 +166,7 @@ export class Character {
     const Wp = P.clone().sub(this.#turn(this.pinchOff ?? V(-9, -2, 3), f, n)).add(V(-8.5, 1.6, .5).multiplyScalar(rt))   // 放開後先沿手指反方向退出
     const W = L(L(L(L(L(W0, W1, up), W2, pull), WH, aw), Wp, rc), W3, bk); W.x += wig * .5; W.y += Math.sin(bk * Math.PI) * 1.2
     this.#arm('right', W, f, n, L(L(V(-.8, -.8, -.1), V(-1, -.4, -.4), fr), V(-.35, -1, -.25), Math.max(bk, c2 * .8)))
-    this.#arm('left', V(26.5, TABLE.y + 4.7, 20), V(.06, .0, .95).normalize(), V(0, 1, 0), V(.35, -1, -.25))
+    this.#arm('left', V(26.5, TABLE.y + 4.7 + .105 * Math.max(0, this.curl), 20 - 1.6 * strain), V(.06, .0045 * Math.max(0, this.curl), .95).normalize(), V(0, 1, 0), V(.35, -1, -.25))
     // 手指：戴著時微彎併攏；靠近時張開，捏合、放開後放鬆
     const free = ss(T.out - .2, T.hover, t), hold = ss(T.hover, T.reached - .25, t) * (1 - bk), shut = ss(T.reached, T.pinch, t) * (1 - ss(T.rel, T.rel + .3, t))
     for (const [sd, s] of [['right', 1], ['left', -1]]) FING.forEach((F, i) => {
@@ -179,6 +180,11 @@ export class Character {
     h.getNormalizedBoneNode('rightThumbMetacarpal').rotation.set(0, -tk * .7, 0); h.getNormalizedBoneNode('rightThumbProximal').rotation.set(0, -tk * .5, 0); h.getNormalizedBoneNode('rightThumbDistal').rotation.set(0, 0, 0)
     h.getNormalizedBoneNode('leftThumbMetacarpal').rotation.set(0, THUMB * .7 * D, 0); h.getNormalizedBoneNode('leftThumbProximal').rotation.set(0, THUMB * .5 * D, 0)
     if (this.pinchPose && hold > 0) this.#fingers(this.pinchPose.wide.map((v, i) => v + (this.pinchPose.shut[i] - v) * shut), hold)
+    // 左手：用力時抓緊桌面、鬆脫時彈回、最後輕點兩下；手指與手套共用彈簧角度
+    const cl = 20 * ss(T.pull, T.pull + .3, t) * (1 - ss(T.pop, T.pop + .06, t)) - 11 * (Math.max(0, Math.sin((t - T.back - .35) * 11)) * (t > T.back + .35 && t < T.back + .35 + Math.PI * 3 / 11 ? 1 : 0))
+    if (t < (this.lt ?? 0)) { this.curl = this.curlV = 0; this.lt = t }
+    for (this.lt ??= t; this.lt < t - 1e-6; this.lt += 1 / 240) { this.curlV += ((cl - this.curl) * 900 - this.curlV * 24) / 240; this.curl += this.curlV / 240 }
+    for (const F of FING) h.getNormalizedBoneNode('left' + F + 'Proximal').rotation.z -= this.curl * .55 * D, h.getNormalizedBoneNode('left' + F + 'Intermediate').rotation.z -= this.curl * .45 * D
     // 表情
     const E = vrm.expressionManager, bl = c => Math.max(0, 1 - Math.abs(t - c) / .09)
     E.setValue('aa', .85 * ss(T.open, T.bite - .12, t) * (1 - ss(T.bite - .08, T.bite + .1, t)) + .6 * ss(T.drop - .1, T.drop + .06, t) * (1 - ss(T.drop + .3, T.drop + .6, t)))
@@ -191,7 +197,8 @@ export class Character {
     h.update(); vrm.scene.updateMatrixWorld(true)
   }
   /** 完整更新（含頭髮擺動、表情） */
-  update(t, dt) { this.pose(t); this.vrm.update(dt); this.vrm.scene.updateMatrixWorld(true); this.#sync(); this.collider.advance() }
+  update(t, dt) { this.pose(t); this.placeGuards?.(); for (const c of this.ownGuards ?? []) c.updateWorldMatrix(true, false); this.vrm.update(dt)   // 自己加的碰撞體要這樣更新，函式庫才會算碰撞矩陣
+   ; this.vrm.scene.updateMatrixWorld(true); this.#sync(); this.collider.advance() }
   reset() { this.pose(0); this.vrm.springBoneManager?.reset(); this.vrm.update(0); this.vrm.scene.updateMatrixWorld(true); this.#sync(); this.collider.advance(); this.collider.advance() }
   #collider() {
     const c = new Collider(), H = this.vrm.humanoid; this.links = []
@@ -236,8 +243,13 @@ export class Character {
   hairGuards(n) {
     const sb = this.vrm.springBoneManager, hair = [...sb.joints].filter(j => /Hair/.test(j.bone.name)), proto = [...sb.colliders].find(c => /Hand/.test(c.parent?.name))
     for (const c of sb.colliders) if (/_R_UpperArm/.test(c.parent?.name)) c.shape.radius += .022; else if (/_L_(UpperArm|LowerArm)/.test(c.parent?.name)) c.shape.radius *= .8
-    const g = { colliders: Array.from({ length: n }, () => { const c = new proto.constructor(new proto.shape.constructor({ radius: .035, offset: V() })); this.vrm.scene.parent?.add(c); (this.guardRoot ??= []).push(c); return c }), name: 'glove' }
-    for (const j of hair) { j.colliderGroups.push(g); j.settings.dragForce = Math.max(j.settings.dragForce, .65) }
+    const g = { colliders: Array.from({ length: n }, () => { const c = new proto.constructor(new proto.shape.constructor({ radius: .047, offset: V() })); this.vrm.scene.parent?.add(c); (this.guardRoot ??= []).push(c); return c }), name: 'glove' }
+    const armL = c => /_L_(UpperArm|LowerArm|Hand)/.test(c.parent?.name)
+    // 左臂換成往前偏的膠囊：後髮會被推到手臂後面，而不是被往外撥
+    const back = { name: 'armBack', colliders: [...sb.colliders].filter(c => /_L_UpperArm|_L_LowerArm/.test(c.parent?.name)).map(c => { const k = new c.constructor(new c.shape.constructor({ radius: .085, offset: c.shape.offset.clone().add(V(0, 0, this.hairZ ?? .045)), tail: c.shape.tail.clone().add(V(0, 0, this.hairZ ?? .045)) })); c.parent.add(k); return k }) }
+    for (const j of hair) { if (/_(0[5-9]|10)$/.test(j.bone.name)) j.colliderGroups = j.colliderGroups.map(q => ({ ...q, colliders: q.colliders.filter(c => !armL(c)) })).concat(back)
+      j.colliderGroups.push(g); j.settings.dragForce = Math.max(j.settings.dragForce, .65) }
+    this.ownGuards = [...g.colliders, ...back.colliders]; const q = +(new URLSearchParams(location.search).get('hz') ?? 0); if (q) for (const c of back.colliders) { c.shape.offset.z += q; c.shape.tail.z += q }
     return g.colliders
   }
   /** 手的本地座標：+X 指尖、+Y 拇指側、+Z 手背 */
