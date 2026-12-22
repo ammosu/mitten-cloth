@@ -1,0 +1,27 @@
+{
+  "name": "mitten-cloth",
+  "version": "1.0.0",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "node tests/sim.mjs",
+    "build": "node build.mjs",
+    "shoot": "xvfb-run -a node tests/shoot.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.6.1",
+    "playwright-core": "^1.66.1",
+    "three": "^0.187.0"
+  },
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

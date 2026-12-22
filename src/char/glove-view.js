@@ -1,0 +1,148 @@
+// 手套外觀：計算網格細分、內外兩層、麻花、針織凹凸、短毛、毛球。單位公分，整組縮成公尺。
+import * as THREE from 'three'
+import { loopLevel, applyLevel, vertexNormals } from '../mesh.js'
+export function gloveView(sim) {
+  const scene = new THREE.Group(); scene.scale.setScalar(.01)
+  const A = new THREE.Vector3(), C = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0)
+// 手套外觀：計算網格 → Loop 細分兩次 → 內外兩層＋收邊
+const L1 = loopLevel(sim.nCloth, sim.mesh.tris), L2 = loopLevel(L1.n, L1.tris), N = L2.n
+const a1 = new Float32Array(L1.n * 3), mid = new Float32Array(N * 3), nor = new Float32Array(N * 3)
+const pos = new Float32Array(N * 6), nrm = new Float32Array(N * 6), rst = new Float32Array(N * 6), rsn = new Float32Array(N * 6)
+applyLevel(L1, sim.rest, a1); applyLevel(L2, a1, mid); vertexNormals(mid, L2.tris, nor)
+rst.set(mid); rst.set(mid, N * 3); rsn.set(nor); rsn.set(nor, N * 3)
+const sst = THREE.MathUtils.smoothstep
+const disp = new Float32Array(N)
+for (let i = 0; i < N; i++) {
+  const x = mid[i * 3], y = mid[i * 3 + 1], z = mid[i * 3 + 2], face = sst(Math.abs(nor[i * 3 + 2]), .55, .9)
+  // 麻花：三股交錯
+  let h = 0
+  for (let k = 0; k < 3; k++) { const ph = x * 1.15 + k * 2.094, c = y - 0.1 - 1.0 * Math.sin(ph), w = .56, top = .72 + .28 * Math.cos(2 * ph); h = Math.max(h, Math.sqrt(Math.max(0, 1 - (c / w) ** 2)) * top) }
+  disp[i] = .5 * h * face * sst(x, .6, 1.6) * (1 - sst(x, 12.2, 14))
+  const rib = 1 - sst(x, -.6, 0), trim = 1 - sst(x, -3.5, -2.9)
+  disp[i] += .09 * rib * (1 - trim) * (Math.cos(Math.atan2(z, y) * 16) + .4) + .42 * trim
+}
+const idx = [...L2.tris], inner = []
+for (let t = 0; t < L2.tris.length; t += 3) inner.push(L2.tris[t] + N, L2.tris[t + 2] + N, L2.tris[t + 1] + N)
+{ // 收邊
+  const c = new Map(), T3 = L2.tris
+  for (let t = 0; t < T3.length; t += 3) for (let i = 0; i < 3; i++) { const a = T3[t + i], b = T3[t + (i + 1) % 3], k = a < b ? a * N + b : b * N + a; c.has(k) ? c.set(k, null) : c.set(k, [a, b]) }
+  for (const e of c.values()) if (e) { const [a, b] = e; inner.push(b, a, a + N, b, a + N, b + N) }
+}
+const attrs = { position: pos, normal: nrm, aRest: rst, aRestN: rsn }
+const mk = ix => { const g = new THREE.BufferGeometry(); for (const k in B) g.setAttribute(k, B[k]); g.setIndex(ix); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 300); return g }
+const B = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, new THREE.BufferAttribute(v, 3)]))
+B.position.setUsage(THREE.DynamicDrawUsage); B.normal.setUsage(THREE.DynamicDrawUsage)
+const gAll = mk([...idx, ...inner]), gOut = mk(idx)
+
+function wool(shell) {
+  const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 1, sheen: 0.25, sheenColor: '#fff4ea', sheenRoughness: 0.7 })
+  m.onBeforeCompile = s => {
+    s.uniforms.uS = { value: shell }
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRest,aRestN;varying vec3 vR,vRN;uniform float uS;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vR=aRest;vRN=aRestN;
+        float len=.18+.5*(1.-smoothstep(-3.6,-3.0,aRest.x));
+        transformed+=objectNormal*len*uS; transformed.y-=len*uS*uS*.35;`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vR,vRN;uniform float uS;
+      float h3(vec3 p){p=fract(p*vec3(.1031,.11369,.13787));p+=dot(p,p.yzx+19.19);return fract((p.x+p.y)*p.z);}
+      // 平針：每一針是一個 V
+      float knit(vec2 q){ vec2 c=vec2(q.x/.72,q.y/.54); float fx=fract(c.x)-.5; float s=fract(c.y-abs(fx)*1.1)-.5;
+        float strand=sqrt(max(0.,1.-4.*s*s)); float lobe=sqrt(max(0.,1.-pow(abs(abs(fx)-.25)*4.,2.))); return strand*lobe; }
+      float knitAll(){ vec3 w=pow(abs(vRN),vec3(4.));w/=w.x+w.y+w.z; return knit(vR.yx)*w.z+knit(vR.zx)*w.y+knit(vR.yz)*w.x; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float kh=knitAll();
+        float trim=1.-smoothstep(-3.4,-3.1,vR.x);
+        float red=max(step(abs(vR.x+2.45),.24),step(abs(vR.x+1.45),.24))*(1.-trim);
+        vec3 wc=mix(vec3(.84,.79,.74),vec3(.60,.035,.05),red);
+        diffuseColor.rgb=wc*mix(mix(.5,1.08,kh),1.,trim);
+        if(uS>0.){ vec3 g=vR*mix(9.,6.5,trim); vec3 c=floor(g),f=fract(g)-.5; float r=h3(c+3.7);
+          if(r<.25+uS*.6||length(f)>.62*(1.-uS*.75)) discard; diffuseColor.rgb=wc*(.85+.3*uS); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if(uS==0.){ float H=kh*.0013*(1.-trim); vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
+          float hx=dFdx(H),hy=dFdy(H); vec3 r1=cross(sy,normal),r2=cross(normal,sx); float dt=dot(sx,r1);
+          normal=normalize(abs(dt)*normal-sign(dt)*(hx*r1+hy*r2)); }`)
+  }
+  m.customProgramCacheKey = () => 'wool'
+  return m
+}
+// 卡通版：照角色 MToon 的參數（硬色階、偏藍的陰影色、0.8 mm 深紅褐描線）
+const TOON = new URLSearchParams(location.search).get('look') !== 'real', SHADE = 'vec3(.81,.84,.97)'
+function toonize(m, knitLines) {
+  m.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRest,aRestN;varying vec3 vR,vRN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvR=aRest;vRN=aRestN;')
+    s.fragmentShader = s.fragmentShader.replace('#include <gradientmap_pars_fragment>', `
+      vec3 getGradientIrradiance(vec3 n, vec3 l){ float d=dot(n,l); return mix(${SHADE}, vec3(1.), smoothstep(.22, .3, d)); }`)
+      .replace('#include <common>', `#include <common>
+      varying vec3 vR,vRN;
+      float knit(vec2 q){ vec2 c=vec2(q.x/.72,q.y/.54); float fx=fract(c.x)-.5; float s=fract(c.y-abs(fx)*1.1)-.5;
+        float strand=sqrt(max(0.,1.-4.*s*s)); float lobe=sqrt(max(0.,1.-pow(abs(abs(fx)-.25)*4.,2.))); return strand*lobe; }
+      float knitAll(){ vec3 w=pow(abs(vRN),vec3(4.));w/=w.x+w.y+w.z; return knit(vR.yx)*w.z+knit(vR.zx)*w.y+knit(vR.yz)*w.x; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float trim=1.-smoothstep(-3.4,-3.1,vR.x);
+        float red=max(step(abs(vR.x+2.45),.24),step(abs(vR.x+1.45),.24))*(1.-trim);
+        vec3 wc=mix(vec3(.97,.93,.86),vec3(.80,.10,.13),red);
+        ${knitLines ? `
+        // 麻花：每股的邊緣畫線，被別股蓋住的地方不畫
+        float face=smoothstep(.55,.9,abs(vRN.z))*smoothstep(.6,1.6,vR.x)*(1.-smoothstep(12.2,14.,vR.x)), ink=0.;
+        float hk[3]; float ck[3];
+        for(int k=0;k<3;k++){ float ph=vR.x*1.15+float(k)*2.094; ck[k]=(vR.y-.1-sin(ph))/.56; hk[k]=sqrt(max(0.,1.-ck[k]*ck[k]))*(.72+.28*cos(2.*ph)); }
+        for(int k=0;k<3;k++){ float o=max(hk[(k+1)%3],hk[(k+2)%3]); float e=abs(abs(ck[k])-.92); ink=max(ink,(1.-smoothstep(.0,1.5*fwidth(ck[k])+.02,e))*step(o,hk[k]+.25)); }
+        ink*=face;
+        // 袖口羅紋
+        float rib=(1.-smoothstep(-.6,0.,vR.x))*smoothstep(-3.,-2.8,vR.x)*(1.-red);
+        float ra=atan(vR.z,vR.y)*16./6.2832; float rf=abs(fract(ra)-.5); ink=max(ink,rib*(1.-smoothstep(.0,2.*fwidth(ra)+.03,rf-.0))*.8);
+        wc=mix(wc,vec3(.62,.50,.47),ink);` : ''}
+        diffuseColor.rgb=wc;`)
+  }
+  m.customProgramCacheKey = () => 'toon' + knitLines
+  return m
+}
+const outlineMat = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { uW: { value: .08 } },
+  vertexShader: 'uniform float uW;void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*uW,1.); }',
+  fragmentShader: 'void main(){ gl_FragColor=vec4(.20,.075,.09,1.); }' })
+const mitten = new THREE.Mesh(gAll, TOON ? toonize(new THREE.MeshToonMaterial(), true) : wool(0)); mitten.castShadow = mitten.receiveShadow = true; scene.add(mitten)
+const fur = []
+const line = new THREE.Mesh(gOut, outlineMat); line.frustumCulled = false; line.visible = TOON; scene.add(line)
+for (let i = 1; i <= (TOON ? 0 : 7); i++) { const f = new THREE.Mesh(gOut, wool(i / 7)); f.receiveShadow = true; fur.push(f); scene.add(f) }
+for (const m of [mitten, ...fur]) m.frustumCulled = false
+
+// 計算網格檢視
+const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sim.nCloth * 3), 3).setUsage(THREE.DynamicDrawUsage)); wg.setIndex(sim.edges)
+const wire = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: '#12505f' })); wire.frustumCulled = false; wire.visible = false; scene.add(wire)
+
+// 毛球與繩
+const red = TOON ? toonize(new THREE.MeshToonMaterial(), false) : new THREE.MeshStandardMaterial({ color: '#b01a26', roughness: 1 })
+if (TOON) red.onBeforeCompile = (f => s => { f(s); s.fragmentShader = s.fragmentShader.replace('diffuseColor.rgb=wc;', 'diffuseColor.rgb=vec3(.80,.10,.13);') })(red.onBeforeCompile)
+const redLine = new THREE.MeshBasicMaterial({ color: '#33131a', side: THREE.BackSide })
+const bumpy = r => { const g = new THREE.IcosahedronGeometry(1, 5), P = g.attributes.position; for (let i = 0; i < P.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(P, i).normalize(), k = 1 + .1 * Math.max(0, Math.sin(v.x * 8) * Math.sin(v.y * 8 + 1) * Math.sin(v.z * 8 + 2) * 2.5); P.setXYZ(i, v.x * r * k, v.y * r * k, v.z * r * k) } g.computeVertexNormals(); return g }
+const hairs = (() => { const g = new THREE.ConeGeometry(.045, 1, 4, 1, true); g.translate(0, .5, 0); return g })()
+const poms = sim.pom.map(r => {
+  const G = new THREE.Group(), core = new THREE.Mesh(TOON ? bumpy(.78) : new THREE.SphereGeometry(.6, 20, 14), red), n = TOON ? 0 : 900
+  if (TOON) { const o = new THREE.Mesh(bumpy(.86), redLine); G.add(o) }
+  const im = new THREE.InstancedMesh(hairs, red, n), q = new THREE.Quaternion(), M = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0)
+  for (let i = 0; i < n; i++) { const y = 1 - 2 * (i + .5) / n, a = i * 2.39996, s = Math.sqrt(1 - y * y), d = new THREE.Vector3(Math.cos(a) * s, y, Math.sin(a) * s); q.setFromUnitVectors(up, d); M.compose(new THREE.Vector3(), q, new THREE.Vector3(1, .72 + .12 * ((i * 7919 % 101) / 101), 1)); im.setMatrixAt(i, M) }
+  core.castShadow = im.receiveShadow = true; G.add(core, im)
+  const strings = [0, 1, 2, 3, 4].map(() => { const c = new THREE.Mesh(new THREE.CapsuleGeometry(.11, 1, 4, 8), red); c.castShadow = true; scene.add(c); return c })
+  scene.add(G); return { r, G, strings }
+})
+
+  function sync() {
+    const x = sim.x, H = sim.opt.thickness / 2
+    applyLevel(L1, x, a1); applyLevel(L2, a1, mid); vertexNormals(mid, L2.tris, nor)
+    for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) {
+      const k = i * 3 + a, n = nor[k]; pos[k] = mid[k] + n * (H + disp[i]); pos[k + N * 3] = mid[k] - n * H; nrm[k] = n; nrm[k + N * 3] = -n
+    }
+    B.position.needsUpdate = B.normal.needsUpdate = true
+    if (wire.visible) { const p = wg.attributes.position; for (let i = 0; i < sim.nCloth * 3; i++) p.array[i] = x[i]; p.needsUpdate = true }
+    for (const { r, G, strings } of poms) {
+      G.position.fromArray(x, r[5] * 3)
+      strings.forEach((m, k) => { A.fromArray(x, r[k] * 3); C.fromArray(x, r[k + 1] * 3); m.position.copy(A).add(C).multiplyScalar(.5); C.sub(A); m.scale.set(1, C.length(), 1); m.quaternion.setFromUnitVectors(UP, C.normalize()) })
+    }
+  }
+  /** 內層頂點（公分），給穿透測試用 */
+  const innerPoints = () => { const H = sim.opt.thickness / 2; applyLevel(L1, sim.x, a1); applyLevel(L2, a1, mid); vertexNormals(mid, L2.tris, nor); const o = new Float32Array(N * 3); for (let k = 0; k < N * 3; k++) o[k] = mid[k] - nor[k] * H; return o }
+  const showMesh = on => { wire.visible = on; mitten.visible = !on; line.visible = TOON && !on; fur.forEach(f => f.visible = !on) }
+  return { root: scene, mitten, wire, sync, innerPoints, showMesh }
+}
