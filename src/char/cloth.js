@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { buildMitten, ek } from '../mesh.js'
 import { T, TABLE, ss } from './character.js'
 
-export const FPS = 60, SUB = 14
+export const FPS = 60, SUB = +(new URLSearchParams(location.search).get('sub') ?? 14)
 const TABLE_Y = TABLE.y
 const CLEAR = 0.68, CUFF = -4.3
 const DT = 1 / FPS / SUB
@@ -27,7 +27,7 @@ export class Sim {
         d += (e - d) * h - k * h * (1 - h) }
       return d
     }
-    const M = this.mesh = buildMitten(0.62, sdf, [-7, -7], [20, 10, 6], CUFF, CLEAR)
+    const M = this.mesh = buildMitten(0.62, sdf, [-7, -7], [20, 14, 6], CUFF, CLEAR)
     this.nCloth = M.pos.length
     this.pom = []
     const pos = M.pos.map(p => p.slice())
@@ -41,6 +41,7 @@ export class Sim {
     this.rest = Float64Array.from(pos.flat())      // 手的本地座標
     this.x = new Float64Array(n * 3); this.p = new Float64Array(n * 3); this.v = new Float64Array(n * 3)
     this.rad = new Float64Array(n); for (const r of this.pom) this.rad[r[5]] = 0.8
+    this.fat = new Float64Array(n); for (let i = 0; i < this.nCloth; i++) this.fat[i] = .75 * Math.sqrt(Math.max(0, 1 - ((this.rest[i * 3] + 3.4) / .78) ** 2))   // 袖口捲邊的厚度，桌面與身體要讓開
     this.#constraints()
     // 會進嘴裡的一小塊，咬力由尖端往外漸減
     let mx = -1e9, my = 0; for (let i = 0; i < this.nCloth; i++) if (this.rest[i * 3] > mx) { mx = this.rest[i * 3]; my = this.rest[i * 3 + 1] }
@@ -64,7 +65,9 @@ export class Sim {
     for (let i = 0; i < this.n; i++) v.fromArray(this.rest, i * 3).applyQuaternion(q.copy(q0).slerp(bend, 1 - ss(-3, .8, this.rest[i * 3]))).applyMatrix4(F).toArray(this.x, i * 3)
     this.p.set(this.x); this.v.fill(0); this.bit = false; this.pinch = 1
     for (const z of this.zones) { const q = new THREE.Quaternion().setFromRotationMatrix(F); z.q = [q.x, q.y, q.z, q.w] }
-    this.t = 0; this.frame = 0; this.still = 0; this.asleep = false; this.pairs = []; this.handClear = false; this.drag = null
+    this.t = 0; this.frame = 0; this.still = 0; this.asleep = false; this.pairs = []; this.handClear = false; this.drag = null; this.clearFor = 0
+    for (let i = 0; i < 10; i++) this.step()          // 開場前先讓布安定
+    this.t = 0; this.frame = 0; this.v.fill(0)
   }
   #constraints() {
     const R = this.rest, quads = this.mesh.quads, seen = new Set(), A = [], B = [], L = [], C = [], K = []
@@ -122,16 +125,20 @@ export class Sim {
   step() {
     const { x, p, v, n, nCloth, cA, cB, cL, cS, cC, rad, opt } = this
     const o = new Float64Array(7), col = this.col, half = opt.thickness / 2, G = 981 * DT * DT
+    // 戴著時由手撐住形狀，挺度設上限；離手後 0.35 秒內回到設定值
+    this.clearFor = this.handClear ? (this.clearFor ?? 0) + 1 : 0
+    const worn = Math.min(opt.shape, this.wornMax ?? .02), stiff = worn + (opt.shape - worn) * Math.min(1, this.clearFor / 21)
+    const muHand = opt.muHand + .45 * ss(T.pull - .1, T.pull + .1, this.t) * (1 - ss(T.pop - .1, T.pop + .05, this.t))   // 繃緊時卡住手，鬆脫後才滑
     this.ch.update(this.t + 1 / FPS, 1 / FPS)
     this.#mouth(); this.#pinch()
-    if (this.t > T.back) this.ch.gazeAt = { x: 4, y: 150, z: 150 }; else if (this.t > T.out) this.ch.gazeAt = { x: this.x[0], y: this.x[1], z: this.x[2] }; else this.ch.gazeAt = null
+    if (this.t > T.back) this.ch.gazeAt = { x: 4, y: 166, z: 165 }; else if (this.t > T.out) this.ch.gazeAt = { x: this.x[0], y: this.x[1], z: this.x[2] }; else this.ch.gazeAt = null
     if (this.asleep && !this.drag) { this.col.sub(1, 1); this.t += 1 / FPS; this.frame++; return }
     if (this.handClear) this.#broad()
     let vmax = 0, hmin = 1e9
     for (let s = 0; s < SUB; s++) {
       col.sub(s / SUB, (s + 1) / SUB)
       const grip = this.grip, u1 = (s + 1) / SUB
-      const air = 1 - 1.2 * DT
+      const air = 1 - (1.2 + 5 * this.pinGrip) * DT      // 捏著搬的時候多一點阻力，不甩成鐘擺
       for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) {
         const k = i * 3 + a; p[k] = x[k]; x[k] += v[k] * DT * air - (a === 1 ? G : 0)
       }
@@ -144,7 +151,7 @@ export class Sim {
         x[a] += dx * f; x[a + 1] += dy * f; x[a + 2] += dz * f
         x[b] -= dx * f; x[b + 1] -= dy * f; x[b + 2] -= dz * f
       }
-      this.#shape(opt.shape)
+      this.#shape(stiff)
       // 2. 嘴唇與滑鼠：弱彈簧，抓住的點不豁免碰撞
       for (const [list, g] of [[this.tip, grip], [this.pin, this.pinGrip]]) if (g > 0) for (const q of list) {
         const a = q.i * 3, k = .4 * g * q.w
@@ -172,10 +179,10 @@ export class Sim {
       }
       // 4. 桌面
       for (let i = 0; i < n; i++) {
-        const a = i * 3, pen = TABLE_Y + half + rad[i] - x[a + 1]
+        const a = i * 3, pen = TABLE_Y + half + rad[i] + this.fat[i] - x[a + 1]
         if (pen <= 0 || pen > 3 || x[a + 2] < TABLE.z) continue
         x[a + 1] += pen
-        const tx = x[a] - p[a], tz = x[a + 2] - p[a + 2], l = Math.hypot(tx, tz) + 1e-12
+        const tx = x[a] - p[a], tz = x[a + 2] - p[a + 2], l = Math.sqrt(tx * tx + tz * tz) + 1e-12
         const f = Math.min(1, opt.muTable * (pen + G) / l); x[a] -= tx * f; x[a + 2] -= tz * f
         if (p[a + 1] < x[a + 1]) p[a + 1] = x[a + 1]   // 著地丟掉垂直速度，不彈跳
       }
@@ -197,7 +204,7 @@ export class Sim {
       // 5b. 所有點投影到身體與手的外側，手放最後
       for (const g of [col.body, col.head, col.hand]) { const MK = g.mk ??= new Int32Array(n); for (let i = 0; i < n; i++) {
         if (g === col.head && this.inMouth[i] && this.bit) continue
-        const a = i * 3, m = (rad[i] || half) + 0.13, mu = g === col.hand ? opt.muHand : 0.3
+        const a = i * 3, m = (rad[i] || half) + 0.13 + (g === col.body ? this.fat[i] : 0), mu = g === col.hand ? muHand : 0.3
         if (fresh) MK[i] = col.mask(g, x[a], x[a + 1], x[a + 2]); if (!MK[i]) continue
         for (let it = 0; it < 2; it++) {
           const d = col.sdf(g, x[a], x[a + 1], x[a + 2], o, MK[i]); if (g === col.hand && i < nCloth && d < hmin) hmin = d
@@ -207,7 +214,7 @@ export class Sim {
           if (it) continue
           let rx = x[a] - p[a] - o[4], ry = x[a + 1] - p[a + 1] - o[5], rz = x[a + 2] - p[a + 2] - o[6]
           const rn = rx * nx + ry * ny + rz * nz; rx -= rn * nx; ry -= rn * ny; rz -= rn * nz
-          const l = Math.hypot(rx, ry, rz) + 1e-12, f = Math.min(1, mu * pen / l)
+          const l = Math.sqrt(rx * rx + ry * ry + rz * rz) + 1e-12, f = Math.min(1, mu * pen / l)
           x[a] -= rx * f; x[a + 1] -= ry * f; x[a + 2] -= rz * f
         }
       } }
@@ -218,9 +225,9 @@ export class Sim {
     if (!this.handClear && this.t > T.out - 0.5 && hmin > 1.2) this.handClear = true
     // 休眠
     if (this.t > T.rel + .5 && !this.drag) {
-      const k = vmax > 25 ? 0.97 : this.t > T.rel + 1.1 ? 0.5 : 0.8; for (let i = 0; i < n * 3; i++) v[i] *= k
+      const k = vmax > 25 ? 0.97 : this.t > T.rel + 1.7 ? 0.25 : this.t > T.rel + 1.1 ? 0.5 : 0.8; for (let i = 0; i < n * 3; i++) v[i] *= k
       let e = 0; for (let i = 0; i < n * 3; i++) e += v[i] * v[i]
-      this.still = Math.sqrt(e / n) < (this.t > T.rel + 1.3 ? 6 : 2.5) && vmax < 60 ? this.still + 1 : 0   // 看整體均方根，不被單點抖動卡住
+      this.still = Math.sqrt(e / n) < (this.t > T.rel + 2 ? 15 : this.t > T.rel + 1.3 ? 6 : 2.5) && vmax < (this.t > T.rel + 2 ? 200 : 60) ? this.still + 1 : 0   // 看整體均方根，不被單點抖動卡住
       if (this.still > 20) { this.asleep = true; v.fill(0) }
     }
   }

@@ -9,6 +9,7 @@ export class Collider {
   finish() {
     const n = this.caps.length
     this.p0 = new Float64Array(n * 6); this.p1 = new Float64Array(n * 6); this.p = new Float64Array(n * 6); this.q = new Float64Array(n * 6)
+    this.R = new Float64Array(n * 3); this.caps.forEach((c, i) => { this.R[i * 3] = c.ra; this.R[i * 3 + 1] = c.rb - c.ra; this.R[i * 3 + 2] = c.k ?? 1 })
     this.read(this.p1); this.p0.set(this.p1); this.p.set(this.p1); this.q.set(this.p1); this.#bounds()
   }
   read(o) { this.caps.forEach((c, i) => { for (let a = 0; a < 3; a++) { o[i * 6 + a] = c.a[a]; o[i * 6 + 3 + a] = c.b[a] } }) }
@@ -25,35 +26,35 @@ export class Collider {
   }
   /** 這個點附近（reach 公分內）的膠囊位元遮罩；0 代表都很遠。融合寬度小於 reach，所以略過遠的不影響結果 */
   mask(g, x, y, z, reach = 1.7) {
-    if (Math.hypot(x - g.c[0], y - g.c[1], z - g.c[2]) - g.r > reach) return 0
-    let m = 0; const P = this.p
+    const G = g.c, gx = x - G[0], gy = y - G[1], gz = z - G[2], gr = g.r + reach; if (gx * gx + gy * gy + gz * gz > gr * gr) return 0
+    let m = 0; const P = this.p, K = this.R
     for (let i = g.from; i < g.to; i++) {
-      const o = i * 6, c = this.caps[i], dx = P[o + 3] - P[o], dy = P[o + 4] - P[o + 1], dz = P[o + 5] - P[o + 2], px = x - P[o], py = y - P[o + 1], pz = z - P[o + 2]
+      const o = i * 6, dx = P[o + 3] - P[o], dy = P[o + 4] - P[o + 1], dz = P[o + 5] - P[o + 2], px = x - P[o], py = y - P[o + 1], pz = z - P[o + 2]
       let t = (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz + 1e-9); t = t < 0 ? 0 : t > 1 ? 1 : t
-      const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t, R = c.ra + (c.rb - c.ra) * t + reach
+      const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t, R = K[i * 3] + K[i * 3 + 1] * t + reach
       if (qx * qx + qy * qy + qz * qz < R * R) m |= 1 << (i - g.from)
     }
     return m
   }
   /** out = [距離, 梯度3, 表面位移3]；離群組很遠時直接回傳粗略距離 */
   sdf(g, x, y, z, out, mask = -1) {
-    const far = Math.hypot(x - g.c[0], y - g.c[1], z - g.c[2]) - g.r
-    if (far > 1.5) { out[0] = far; return far }
+    const G = g.c, gx = x - G[0], gy = y - G[1], gz = z - G[2], gr = g.r + 1.5, g2 = gx * gx + gy * gy + gz * gz
+    if (g2 > gr * gr) return out[0] = Math.sqrt(g2) - g.r
     let d = 1e3, nx = 0, ny = 0, nz = 0, best = 1e3, bi = 0, bt = 0
-    const P = this.p
+    const P = this.p, K = this.R
     for (let i = g.from; i < g.to; i++) {
       if (!(mask >> (i - g.from) & 1)) continue
-      const o = i * 6, c = this.caps[i]
+      const o = i * 6, k = K[i * 3 + 2]
       const dx = P[o + 3] - P[o], dy = P[o + 4] - P[o + 1], dz = P[o + 5] - P[o + 2], px = x - P[o], py = y - P[o + 1], pz = z - P[o + 2]
       let t = (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz + 1e-9); t = t < 0 ? 0 : t > 1 ? 1 : t
       const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t, l = Math.sqrt(qx * qx + qy * qy + qz * qz) + 1e-9
-      const e = l - (c.ra + (c.rb - c.ra) * t)
+      const e = l - (K[i * 3] + K[i * 3 + 1] * t)
       if (e < best) { best = e; bi = o; bt = t }
-      let h = 0.5 + 0.5 * (d - e) / c.k; h = h < 0 ? 0 : h > 1 ? 1 : h
-      d += (e - d) * h - c.k * h * (1 - h)
+      let h = 0.5 + 0.5 * (d - e) / k; h = h < 0 ? 0 : h > 1 ? 1 : h
+      d += (e - d) * h - k * h * (1 - h)
       nx += (qx / l - nx) * h; ny += (qy / l - ny) * h; nz += (qz / l - nz) * h
     }
-    const l = Math.hypot(nx, ny, nz) || 1, Q = this.q
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1, Q = this.q
     out[0] = d; out[1] = nx / l; out[2] = ny / l; out[3] = nz / l
     for (let a = 0; a < 3; a++) out[4 + a] = (P[bi + a] - Q[bi + a]) * (1 - bt) + (P[bi + 3 + a] - Q[bi + 3 + a]) * bt
     return d
